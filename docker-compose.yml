@@ -1,0 +1,13 @@
+services:
+  fraud:
+    build: .
+    ports: ["5000:5000"]
+    environment:
+      UPI_API_KEY: change-this-api-key
+      UPI_SECRET_KEY: change-this-long-random-string
+      UPI_ADMIN_PASSWORD: change-me-admin
+      UPI_ANALYST_PASSWORD: change-me-analyst
+      UPI_DB_PATH: /data/upi_fraud_v2.db
+    volumes: ["fraud-data:/data"]
+volumes:
+  fraud-data:

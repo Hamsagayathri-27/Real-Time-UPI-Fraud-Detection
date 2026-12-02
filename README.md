@@ -1,145 +1,78 @@
-# Real-Time UPI Fraud Pattern Detection for Small Banks
+# UPI Fraud Detection System — real-time monitoring for small banks
 
-## Overview
+A full web app built from `indian_banking_transactions.csv` (UPI rows): live scoring API, role-based login,
+dashboards, held-transaction queue with approve/reject, alert investigation, customer risk profiles,
+analytics, model monitoring, CSV reports and a traffic simulator.
 
-This project focuses on detecting potentially fraudulent UPI transactions using machine learning. The system analyzes transaction-level and customer-level behavioral features to identify unusual transaction patterns and generate a fraud score.
-
-The current implementation covers the offline machine learning pipeline. Real-time transaction streaming and dashboard integration are planned for the next phase.
-
-## Dataset
-
-The dataset contains **550,000 banking transactions**.
-
-* Genuine transactions: 545,127
-* Fraudulent transactions: 4,873
-* Fraud rate: approximately 0.89%
-* Train-test split: 80:20
-* Training transactions: 440,000
-* Testing transactions: 110,000
-
-## Methodology
-
-The project follows these steps:
-
-1. Data collection and inspection
-2. Data preprocessing
-3. Transaction-level feature engineering
-4. Customer behavioral feature engineering
-5. Stratified train-test splitting
-6. Numerical and categorical preprocessing
-7. Machine learning model training
-8. Model evaluation and comparison
-9. Feature importance analysis
-10. Fraud pattern analysis
-11. Fraud score generation
-
-## Features
-
-### Transaction Features
-
-* Transaction amount
-* Account balance
-* Transaction type
-* Transaction direction
-* Merchant category
-* State
-* Credit score
-* Transaction hour
-* Channel
-* KYC status
-* Amount-to-balance ratio
-* Balance after transaction
-* High-value transaction indicator
-* Night transaction indicator
-* Weekend transaction indicator
-
-### Customer Behavioral Features
-
-* Customer average transaction amount
-* Amount deviation
-* Customer transaction count
-
-## Machine Learning Models
-
-The following models were implemented and compared:
-
-* Logistic Regression
-* Random Forest
-* XGBoost
-
-## Model Results
-
-| Model               | Accuracy | Precision | Recall | F1-Score |
-| ------------------- | -------: | --------: | -----: | -------: |
-| Logistic Regression |   75.59% |     1.10% | 29.95% |    2.13% |
-| Random Forest       |   96.73% |     3.58% | 10.36% |    5.32% |
-| XGBoost             |   88.10% |     1.44% | 18.36% |    2.66% |
-
-Additional evaluation metrics include ROC-AUC and PR-AUC.
-
-Random Forest is currently used as the working model based on the obtained evaluation results.
-
-## Fraud Score
-
-The Random Forest model generates an estimated fraud score using its probability output.
-
-A baseline threshold of 0.5 is currently used:
-
-* Score >= 0.5 → potentially suspicious
-* Score < 0.5 → not flagged
-
-The threshold can be tuned in future work according to the required precision-recall trade-off.
-
-## Technologies Used
-
-* Python
-* Pandas
-* NumPy
-* Scikit-learn
-* XGBoost
-* Matplotlib
-* Seaborn
-* Google Colab / Jupyter Notebook
-
-## Project Status
-
-### Completed
-
-* Dataset preprocessing
-* Transaction feature engineering
-* Behavioral feature engineering
-* ML model training
-* Model evaluation
-* Feature importance analysis
-* Fraud pattern analysis
-* Fraud score generation
-
-### Future Work
-
-* Apache Kafka for real-time transaction streaming
-* FastAPI for model serving
-* Real-time fraud prediction
-* React-based monitoring dashboard
-* Real-time alerts and transaction verification
-
-## Repository Structure
-
-```text
-UPI-Fraud-Detection/
-│
-├── notebooks/
-│   └── UPI_Fraud_Detection.ipynb
-│
-├── README.md
-├── requirements.txt
-└── .gitignore
+## Run it (Windows PowerShell / macOS / Linux)
 ```
+pip install -r requirements.txt
+python run.py            # trains models on first start (~10 s), then serves http://127.0.0.1:5000
+```
+1. Sign in: **admin / Admin@123** (full access) or **analyst / Analyst@123** (review only).
+2. Empty at first? **Settings → Load demo history** (or `python seed.py --n 4000`) backfills 14 days of scored data.
+3. **Settings → Start** the simulator to watch live transactions, alerts and toasts arrive in real time.
 
-## Team
+Change the demo passwords before real use: set `UPI_ADMIN_PASSWORD`, `UPI_ANALYST_PASSWORD`, `UPI_SECRET_KEY`, `UPI_API_KEY`
+*before the first start* (users are created once; to reset, delete `upi_fraud_v2.db`).
 
-* Meka Hamsa Gayathri
-* Vaddi Indu Sree
-* Sinchana MM
+## Screens
+Login · Dashboard Overview · Transactions (search/filter/export/paginate) · Transaction Details ·
+Alerts · Fraud Alert Details · Held Transactions (approve/reject) · Analytics & Fraud Trends ·
+Model Performance · Customers + Customer Risk Profile · Reports · Settings.
 
-Department of Computer Science and Engineering
-Presidency University, Bengaluru
+## Adding real-time transactions
+* **UI:** top-bar **+ New Transaction** (presets for balance drain, over ₹1L, night high-value, expired KYC, new device).
+* **API** (from your UPI switch / core banking), header `X-API-Key`:
+```
+curl -X POST http://127.0.0.1:5000/api/transactions -H "X-API-Key: dev-key-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{"customer_id":"CUST000123","transaction_amount":48500,"account_balance":50000,
+       "receiver_vpa":"x@upi","device_id":"Android_ab12cd","ip_address":"103.21.45.87","state":"Karnataka"}'
+```
+Required: `customer_id`, `transaction_amount`. Optional: `account_balance`, `receiver_vpa`, `device_id`, `ip_address`,
+`state`, `kyc_status`, `channel`, `transaction_direction`, `transaction_status`, `ts` (epoch seconds), `txn_id`.
+Response: `decision` (ALLOW / REVIEW / BLOCK), `risk_score` 0-100, `reasons[]`.
+* **Batch:** Reports page or `POST /api/transactions/batch` (CSV, ≤5,000 rows).
+* Example script: `python scripts/send_transaction.py`.
+
+## How scoring works
+`risk = rule_component`, lifted toward 100 by the Isolation-Forest anomaly score (max +25 % of the remaining gap) so an
+anomaly alone never blocks. Rule component = strongest rule + 0.5 × the others.
+
+| Rule | Points | Rule | Points |
+|---|---|---|---|
+| Mule collection (≥5 senders → same UPI ID in 1 h) | 90 | Failed-PIN streak (≥3 in 15 min) | 45 |
+| Velocity burst (≥5 txns / 10 min) | 80 | Daily debits over limit (₹1,00,000) | 40 |
+| Geo-hop (different state < 30 min) | 60 | Night high-value (00-06, > ₹20k) | 30 |
+| Balance drain (≥ 90 % of balance) | 55 | KYC pending/expired, > ₹10k | 30 |
+| Over per-txn UPI limit (₹1,00,000) | 50 | New beneficiary > ₹25k | 25 |
+| Amount spike (> 5× customer avg / > p99.5) | 45 | **New device** > ₹5k | 25 |
+
+Decisions (editable by admin in Settings): ≥ 40 → **FLAGGED**, ≥ 70 → **HOLD** (pending analyst review). Risk levels:
+Low < 30 ≤ Medium < 55 ≤ High < 80 ≤ Critical. Every action (approve / reject / flag / escalate) is written to an audit trail.
+
+## Honest notes — please read
+* **The dataset's `is_fraud` label has no learnable signal** (hold-out ROC-AUC ≈ 0.5 for gradient boosting; fraud rate is ≈ 0.8 %
+  in every bucket). `train.py` measures this; the **Model Performance** page shows the real (poor) numbers and the supervised
+  model is **excluded from scoring** unless AUC ≥ 0.65. The dataset is used for baselines, the anomaly model, simulator replay
+  and threshold calibration (≈ 0.5 % of historical UPI rows are flagged).
+* The rules encode common UPI fraud patterns; they are **not validated against confirmed fraud**. Use Approve/Reject outcomes
+  (stored per transaction) to measure alert precision and to retrain a supervised model on real labels.
+* The dataset has **no device, IP, sender/receiver or location detail**. Device IDs / IPs in demo data are **synthetic**
+  (generated by the simulator/seeder); in production, send the real values. "Risk score" is not a calibrated probability.
+* Demo history deliberately injects attack patterns (~5 % of events) so the screens have something to show; flag rates in
+  the demo are therefore much higher than on real data.
+
+## Production hardening
+Set all four secrets above; serve behind HTTPS/VPN (use gunicorn, see Dockerfile); move to PostgreSQL beyond ~50 txn/s;
+add Redis pub/sub if running more than one worker; add CSRF tokens, MFA, PII encryption, backups and an RBI/NPCI compliance review.
+
+## Layout
+```
+run.py  train.py  seed.py  config.py  Dockerfile  docker-compose.yml
+app/  app.py (routes/auth)  services.py (queries)  engine.py (rules+models)  pipeline.py  db.py
+      generator.py simulator.py seed.py  util.py  features.py  templates/  static/
+data/upi_transactions.csv    tests/    scripts/send_transaction.py
+```
+Tests: `pip install pytest && pytest -q`.
